@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Funciones base ----------
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function email() {
+      return request.auth.token.email.lower();
+    }
+    // Administrador principal (por correo). No se puede quitar desde la app.
+    function isAdmin() {
+      return signedIn() && email() == 'diegononexistent@gmail.com';
+    }
+    // Moderadores extra: correos en la colección "mods" (solo el admin los edita).
+    function isMod() {
+      return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/mods/$(email())));
+    }
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function notBanned() {
+      return !exists(/databases/$(database)/documents/bans/$(request.auth.uid));
+    }
+    // Cada usuario guarda sus cosas en UN documento con un mapa "m".
+    function validBag() {
+      return request.resource.data.keys().hasOnly(['m'])
+        && request.resource.data.m is map
+        && request.resource.data.m.size() <= 200;
+    }
+
+    // ---------- Moderadores extra (solo el admin) ----------
+    match /mods/{mail} {
+      allow read: if signedIn();
+      allow write: if isAdmin() && mail != 'diegononexistent@gmail.com';
+    }
+
+    // ---------- Cuentas (apodo) ----------
+    match /accounts/{uid} {
+      allow read: if true;
+      allow create, update: if isOwner(uid) && notBanned()
+        && request.resource.data.keys().hasOnly(['nick', 'ts'])
+        && request.resource.data.nick is string
+        && request.resource.data.nick.size() >= 3
+        && request.resource.data.nick.size() <= 20;
+      allow delete: if isOwner(uid) || isMod();
+    }
+
+    // ---------- Bloqueos (solo moderadores; nunca al admin) ----------
+    match /bans/{uid} {
+      allow read: if true;
+      allow write: if isMod() && uid != 'J85jJ38DhMUSUtZ3ZL2qGupCYS43';
+    }
+
+    // ---------- Publicaciones, respuestas, votos, reportes ----------
+    // Cada usuario escribe solo en su propio documento.
+    // Los moderadores pueden quitar contenido ajeno (reescriben el mapa).
+    match /posts/{uid} {
+      allow read: if true;
+      allow create, update: if ((isOwner(uid) && notBanned()) || isMod()) && validBag();
+      allow delete: if isOwner(uid) || isMod();
+    }
+    match /answers/{uid} {
+      allow read: if true;
+      allow create, update: if ((isOwner(uid) && notBanned()) || isMod()) && validBag();
+      allow delete: if isOwner(uid) || isMod();
+    }
+    match /votes/{uid} {
+      allow read: if true;
+      allow create, update: if isOwner(uid) && notBanned() && validBag();
+      allow delete: if isOwner(uid);
+    }
+    match /reports/{uid} {
+      allow read: if true;
+      allow create, update: if isOwner(uid) && notBanned() && validBag();
+      allow delete: if isOwner(uid) || isMod();
+    }
+
+    // ---------- Sello "Solución real" (solo moderadores) ----------
+    match /verified/{id} {
+      allow read: if true;
+      allow write: if isMod();
+    }
+
+    // ---------- Aprobación de imágenes (solo moderadores) ----------
+    match /imgok/{id} {
+      allow read: if true;
+      allow write: if isMod();
+    }
+
+    // ---------- Anuncios (solo moderadores) ----------
+    match /ads/{id} {
+      allow read: if true;
+      allow write: if isMod();
+    }
+  }
+}
